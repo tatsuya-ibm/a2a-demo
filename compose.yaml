@@ -1,0 +1,94 @@
+# シナリオ: 「開発部のコストが予算を超えた理由を調べて」
+#   1. 会計エージェントで予実差異を確認（順次）
+#   2. 超過した科目に応じて勤怠・購買などを同時に照会（並行）
+#   3. オーケストレーターが結果をまとめて回答
+#
+# 4つのモックは同じイメージを使い、環境変数で役割を切り替える。
+
+services:
+
+  accounting:
+    build: ./mock-agent
+    ports:
+      - "8001:8080"
+    environment:
+      MOCK_AGENT_NAME: accounting_agent
+      MOCK_AGENT_DESCRIPTION: 会計システムのエージェント。部門別の予算・実績と予実差異を回答する。
+      MOCK_AGENT_URL: http://accounting:8080
+      MOCK_SKILL_NAME: 予実差異の照会
+      MOCK_SKILL_DESCRIPTION: 部門と年月を指定すると、勘定科目ごとの予算・実績・差異を返す
+      MOCK_RESPONSE: |
+        【開発部 2026年11月 予実差異】
+        - 人件費: 予算 3,000万円 / 実績 3,420万円（+420万円、+14%）
+        - 外注費: 予算 800万円 / 実績 1,040万円（+240万円、+30%）
+        - ソフトウェア費: 予算 200万円 / 実績 236万円（+36万円、+18%）
+        - 旅費交通費: 予算 120万円 / 実績 115万円（予算内）
+        合計: 予算 4,120万円 / 実績 4,811万円（+691万円）
+
+  attendance:
+    build: ./mock-agent
+    ports:
+      - "8002:8080"
+    environment:
+      MOCK_AGENT_NAME: attendance_agent
+      MOCK_AGENT_DESCRIPTION: 勤怠管理システムのエージェント。部門・社員の労働時間、残業時間、休日出勤を回答する。
+      MOCK_AGENT_URL: http://attendance:8080
+      MOCK_SKILL_NAME: 勤怠状況の照会
+      MOCK_SKILL_DESCRIPTION: 部門と年月を指定すると、残業時間の推移や長時間労働の状況を返す
+      MOCK_RESPONSE: |
+        【開発部 2026年11月 勤怠サマリ】
+        - 平均残業時間: 38.5時間（前月 21.0時間）
+        - 残業が月45時間を超えた社員: 9名（前月 2名）
+        - 残業が大きく増えたチーム: 決済基盤チーム（本番障害の対応）
+        - 休日出勤: 延べ14日
+
+  expense:
+    build: ./mock-agent
+    ports:
+      - "8003:8080"
+    environment:
+      MOCK_AGENT_NAME: expense_agent
+      MOCK_AGENT_DESCRIPTION: 経費精算システムのエージェント。出張費・交通費・交際費などの精算明細を回答する。
+      MOCK_AGENT_URL: http://expense:8080
+      MOCK_SKILL_NAME: 経費精算の照会
+      MOCK_SKILL_DESCRIPTION: 部門と年月を指定すると、経費精算の件数・金額・内訳の上位を返す
+      MOCK_RESPONSE: |
+        【開発部 2026年11月 経費精算】
+        - 精算件数: 86件、合計 115万円
+        - 内訳の上位: 新幹線（大阪出張）42万円、宿泊 31万円、タクシー 9万円
+        - 前月比: -4%
+
+  purchasing:
+    build: ./mock-agent
+    ports:
+      - "8004:8080"
+    environment:
+      MOCK_AGENT_NAME: purchasing_agent
+      MOCK_AGENT_DESCRIPTION: 購買システムのエージェント。発注、外注契約、ソフトウェアライセンスの購入履歴を回答する。
+      MOCK_AGENT_URL: http://purchasing:8080
+      MOCK_SKILL_NAME: 購買実績の照会
+      MOCK_SKILL_DESCRIPTION: 部門と年月を指定すると、外注の発注やライセンス購入の明細を返す
+      MOCK_RESPONSE: |
+        【開発部 2026年11月 購買実績】
+        - 外注: 決済基盤の障害対応のため協力会社へ追加発注 2件（計 260万円、緊急対応）
+        - ライセンス: 負荷試験ツールの年間ライセンスを追加購入（36万円）
+        - 計画外の発注: 上記の3件（いずれも11月中旬）
+
+  orchestrator:
+    build: ./orchestrator
+    ports:
+      - "8000:8000"
+    depends_on:
+      - accounting
+      - attendance
+      - expense
+      - purchasing
+    environment:
+      # GOOGLE_API_KEY と GEMINI_MODEL は、このファイルと同じフォルダーの .env から読み込まれる
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:?.env に GOOGLE_API_KEY を設定してください}
+      GOOGLE_GENAI_USE_VERTEXAI: "FALSE"
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.7-flash}
+      AGENT_URLS: http://accounting:8080,http://attendance:8080,http://expense:8080,http://purchasing:8080
+      # Dev UI は既定で 127.0.0.1 にしかバインドしないため、コンテナ外から見えるようにする
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: "8000"
